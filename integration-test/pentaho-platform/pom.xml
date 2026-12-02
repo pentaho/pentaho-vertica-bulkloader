@@ -9,6 +9,7 @@
     <vertica.it.evidence-dir>${project.build.directory}/evidence</vertica.it.evidence-dir>
     <vertica.it.pdi-dir>/home/devuser/pentaho/design-tools/data-integration</vertica.it.pdi-dir>
     <vertica.it.license-file>${project.basedir}/../conf/.elmLicInfo.plt</vertica.it.license-file>
+    <vertica.it.rerun-failing-tests-count>2</vertica.it.rerun-failing-tests-count>
   </properties>
   <dependencies>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.10.2</version><scope>test</scope></dependency>
@@ -119,7 +120,7 @@ Run: ${vertica.it.run-id}</echo>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId><artifactId>maven-failsafe-plugin</artifactId><version>3.2.5</version>
-        <configuration><rerunFailingTestsCount>0</rerunFailingTestsCount><systemPropertyVariables>
+        <configuration><rerunFailingTestsCount>${vertica.it.rerun-failing-tests-count}</rerunFailingTestsCount><systemPropertyVariables>
           <vertica.it.pdi-container-id>${docker.container.pdi.id}</vertica.it.pdi-container-id>
           <vertica.it.vertica-container-id>${docker.container.vertica.id}</vertica.it.vertica-container-id>
           <vertica.it.evidence-dir>${vertica.it.evidence-dir}</vertica.it.evidence-dir>

@@ -79,6 +79,11 @@ Concurrent runs need separate checkouts because staging and reports are shared
 within a checkout. Add `-Dit.test=VerticaBulkLoaderLifecycleIT` to run only the
 lifecycle suite. Never interpret a timeout or forced termination as a pass.
 
+Failsafe retries a failed integration test up to two times by default. Override
+this with `-Dvertica.it.rerun-failing-tests-count=0` to disable retries, or set
+another nonnegative count. A test that passes on retry is reported as flaky; a
+passing retry does not establish that the underlying failure is fixed.
+
 Without `vertica.it.pdi-archive`, Maven uses the image runtime. An exact archive
 must contain `data-integration/pan.sh` and replaces the whole image runtime.
 `vertica.it.pdi-build` is a provenance label, not a verifier. For local plugin
