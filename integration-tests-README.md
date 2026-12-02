@@ -103,6 +103,11 @@ checkouts: run IDs isolate Docker names, **not a shared workspace**:
 use separate checkouts/build directories for concurrent runs because staging and
 reports use common target directories.
 
+Failsafe retries a failed integration test up to two times by default. Override
+this with `-Dvertica.it.rerun-failing-tests-count=0` to disable retries, or set
+another nonnegative count. A test that passes on retry is reported as flaky; a
+passing retry does not establish that the underlying failure is fixed.
+
 To run only the lifecycle suite, add `-Dit.test=VerticaBulkLoaderLifecycleIT` to
 the integration Maven command. Historical 461 runs with JDBC 6 failed during
 pooled connection initialization, and JDBC 9.2.1-0 exposed separate cleanup and
