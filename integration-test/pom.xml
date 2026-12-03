@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <!-- Standalone reactor: testing a published distribution does not build plugin sources. -->
   <groupId>org.pentaho</groupId><artifactId>vertica-bulkloader-integration-test</artifactId>
-  <version>1.0.0-SNAPSHOT</version><packaging>pom</packaging>
+  <version>11.1.0.0-490</version><packaging>pom</packaging>
   <modules><module>pentaho-platform</module></modules>
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
