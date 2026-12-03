@@ -91,6 +91,30 @@ mode, build exactly one assembly ZIP or specify `vertica.it.plugin-zip` explicit
 The resolver also accepts `--series 10.2.0.11` to select the latest catalog build;
 use `--build` when a specific build is required.
 
+## SP-7790 long-type coverage
+
+`VerticaBulkLoaderLongTypesIT` tests existing `LONG VARCHAR` and `LONG VARBINARY`
+columns using Pan and native COPY. Run it with
+`-Dit.test=VerticaBulkLoaderLongTypesIT`. The Janino scenario temporarily enables
+the bundled plugin in the disposable container and restores its marker afterward.
+
+For the two opt-in 32,000,000-byte tests, resolve build `10.2.0.11-459` above
+and use a suitably provisioned Docker host:
+
+```bash
+mvn --batch-mode --no-transfer-progress -f integration-test/pom.xml verify \
+  -DrunIntegrationTests -Dvertica.it.source=bundled \
+  -Dvertica.it.pdi-build="$build" -Dvertica.it.pdi-archive="$archive" \
+  -Dvertica.it.run-id=sp7790-wide \
+  '-Dit.test=VerticaBulkLoaderLongTypesIT#maximumWidth*' \
+  -Dvertica.it.run-wide-tests=true \
+  '-Dvertica.it.pdi-java-options=-Xms256m -Xmx4g'
+```
+
+Both maximum-width tests failed with the default heap on build 459 and passed
+with the 4 GB workaround. See the [SP-7790 QA summary](integration-test/SP-7790-QA-summary.md)
+for the release-specific results and the separately tracked memory limitation.
+
 ## CI
 
 The [GitHub workflow](.github/workflows/integration-tests.yml) runs on pushes and
@@ -121,7 +145,11 @@ license configuration and an alternate JDBC JAR selected through `jdbc_file`.
 Without an external configuration, the run relies on the selected PDI image;
 its license service must be reachable from the runner.
 The workflow preserves existing checkout files. Remote `k8s` validation results
-and limitations are in the [QA summary](integration-test/SP-7583-QA-summary.md).
+and limitations for the original harness are in the
+[QA summary](integration-test/SP-7583-QA-summary.md). The
+[long-type PR integration run](https://github.com/pentaho/pentaho-vertica-bulkloader/actions/runs/43897286717)
+passed on `k8s` with PDI `10.2.0.11-459` and the checkout-built plugin. It ran
+25 normal integration tests and skipped the two opt-in maximum-width tests.
 
 ## Assertions, evidence and cleanup
 
@@ -158,11 +186,26 @@ reports contain individual test cases; a passing case has no `failure`, `error`
 or `skipped` child. The corresponding `.txt` reports summarize each test class
 and include failure details when present.
 
+For SP-7790, also inspect `TEST-...VerticaBulkLoaderLongTypesIT.xml` and its
+`.txt` report. The normal CI run skips `maximumWidthLongVarchar` and
+`maximumWidthLongVarbinary`; skipped cases have no execution evidence in that run.
+See the [SP-7790 QA summary](integration-test/SP-7790-QA-summary.md#remaining-coverage-and-evidence)
+for the CI ZIP and separately retained local maximum-width reports and logs.
+
 To investigate one test, find its `<test-name>-<id>` directory under
 `evidence/SP-7583-<id>/`. There is a separate suite directory for each test
 class. The numeric suffixes distinguish generated files and directories; they
 do not indicate execution order. A test may have several `pan-<id>` or
 `kitchen-<id>` invocation directories.
+
+The long-type suite instead uses `evidence/PDI-20182-<id>/<test-name>-<id>/`.
+Its normal cases use Pan; the two over-width cases each have an expected failing
+Pan invocation and a successful recovery invocation. Interpret each status in
+the context of the scenario and its JUnit result.
+
+For a local run with `vertica.it.evidence-dir`, replace the `evidence/` root in
+these paths with that run's configured directory. Match saved reports to the same
+run; the default Failsafe report directory is overwritten by later runs.
 
 | File | Contents |
 | --- | --- |

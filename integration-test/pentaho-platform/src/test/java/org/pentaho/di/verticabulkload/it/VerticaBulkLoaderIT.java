@@ -17,7 +17,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -58,14 +60,20 @@ class VerticaBulkLoaderIT {
   private String generatedTransformations;
   private String generatedJobs;
 
+  /** Initializes the disposable database for the SP-7583 regression suite. */
   @BeforeAll
   void setUpDatabase() throws Exception {
+    setUpDatabase( "SP-7583-" );
+  }
+
+  /** Initializes the disposable database and creates a suite-specific evidence directory. */
+  void setUpDatabase( String evidencePrefix ) throws Exception {
     pdiContainer = requiredProperty( "vertica.it.pdi-container-id" );
     verticaContainer = requiredProperty( "vertica.it.vertica-container-id" );
     Path root = Path.of( requiredProperty( "vertica.it.evidence-dir" ) );
     assertThat( root.isAbsolute() ).as( "Evidence must be an absolute HOST path" ).isTrue();
     Files.createDirectories( root );
-    suiteEvidence = Files.createTempDirectory( root, "SP-7583-" );
+    suiteEvidence = Files.createTempDirectory( root, evidencePrefix );
     evidence = Files.createDirectories( suiteEvidence.resolve( "setup" ) );
     requireSuccess( DockerUtils.exec( evidence, "jdbc-provenance", SQL_TIMEOUT, pdiContainer,
       "cat", "/home/devuser/pentaho/vertica-it-driver.txt" ) );
@@ -207,6 +215,36 @@ class VerticaBulkLoaderIT {
     return runPdi( rows, payload, true, true, true, null, 1, "load.ktr", false, true, false );
   }
 
+  /** Runs the long-type transformation with the requested direct and mapping modes. */
+  String runLongTypes( boolean direct, boolean mapping ) throws Exception {
+    return runLongTypes( direct, mapping, 1 );
+  }
+
+  /** Runs the long-type transformation with the requested modes and loader copy count. */
+  String runLongTypes( boolean direct, boolean mapping, int copies ) throws Exception {
+    return runPdi( 1, "", direct, mapping, false, null, copies, "long-types.ktr", false, false, false );
+  }
+
+  /** Runs the long-type transformation expecting a loader SQL error matching the supplied pattern. */
+  String runLongTypesExpectingSqlError( String expectedSqlError ) throws Exception {
+    return runPdi( 1, "", true, true, false, expectedSqlError, 1, "long-types.ktr", false, false, false );
+  }
+
+  /** Temporarily enables bundled Janino and runs the ticket-inspired string-to-binary transformation. */
+  String runLongTypesJanino() throws Exception {
+    String pluginDirectory = PDI_ROOT + "/plugins/janino";
+    requireSuccess( DockerUtils.exec( evidence, "enable-janino", SQL_TIMEOUT, pdiContainer,
+      "sh", "-c", "if [ -f \"$1/.kettle-ignore\" ]; then "
+        + "mv \"$1/.kettle-ignore\" \"$1/.kettle-ignore-pdi20182\"; fi", "--", pluginDirectory ) );
+    try {
+      return runPdi( 1, "", true, true, false, null, 1, "long-types-janino.ktr", false, false, false );
+    } finally {
+      requireSuccess( DockerUtils.exec( evidence, "restore-janino", SQL_TIMEOUT, pdiContainer,
+        "sh", "-c", "if [ -f \"$1/.kettle-ignore-pdi20182\" ]; then "
+          + "mv \"$1/.kettle-ignore-pdi20182\" \"$1/.kettle-ignore\"; fi", "--", pluginDirectory ) );
+    }
+  }
+
   private String runPdi( int rows, String payload, boolean direct, boolean mapping, boolean kitchen,
                          String expectedSqlError, int copies, String resource, boolean abort, boolean pooledRecovery,
                          boolean sharedConnection )
@@ -236,29 +274,8 @@ class VerticaBulkLoaderIT {
           invocation.resolve( "failure-handler.kjb" ), Map.of( "TRANSFORMATION", transformation ) );
         DockerUtils.copyToContainer( invocation, pdiContainer, job, fixture );
       }
-      DockerUtils.ExecResult result;
-      if ( abort ) {
-        result = runAbortLauncher( invocation, fifo, fixture );
-      } else if ( "slow-input.ktr".equals( resource ) ) {
-        String script = "fifo=$1; launcher=$2; fixture=$3; rows=$4; payload=$5; "
-          + "mkfifo \"$fifo\" || exit 2; "
-          + "(for ((row=0; row<rows; row++)); do printf '%s,%s\\n' 7 \"$payload\"; "
-          + "sleep 0.075; done > \"$fifo\") & writer=$!; "
-          + "trap 'kill \"$writer\" 2>/dev/null || true; rm -f -- \"$fifo\"' EXIT; "
-          + "bash \"$launcher\" \"-file=$fixture\" -level=Detailed; result=$?; "
-          + "if [ \"$result\" -ne 0 ]; then exit \"$result\"; fi; wait \"$writer\" || exit 2";
-        result = DockerUtils.run( invocation, "pan", HOST_TIMEOUT, SLOW_LAUNCHER_DIAGNOSTIC_DELAY,
-          () -> collectLiveCopyState( invocation ),
-          "exec", "--env", "TZ=UTC", "--workdir", PDI_ROOT, pdiContainer,
-          "bash", "-c", WATCHDOG, "--", "bash", "-c", script, "--",
-          fifo, PDI_ROOT + "/pan.sh", fixture, Integer.toString( rows ), payload );
-      } else {
-        result = DockerUtils.run( invocation, kitchen ? "kitchen" : "pan", HOST_TIMEOUT,
-          SLOW_LAUNCHER_DIAGNOSTIC_DELAY, () -> collectLiveCopyState( invocation ),
-          "exec", "--env", "TZ=UTC", "--workdir", PDI_ROOT, pdiContainer,
-          "bash", "-c", WATCHDOG, "--", "bash",
-          PDI_ROOT + ( kitchen ? "/kitchen.sh" : "/pan.sh" ), "-file=" + fixture, "-level=Detailed" );
-      }
+      DockerUtils.ExecResult result = abort ? runAbortLauncher( invocation, fifo, fixture )
+        : runPdiLauncher( invocation, resource, fifo, fixture, rows, payload, kitchen );
       String output = result.output();
       assertThat( result.exitCode() ).as( "Natural PDI exit; 124/137/timeouts are failures. Evidence: %s%n%s",
         result.log(), output ).isEqualTo( expectedSqlError == null && !abort ? 0 : 1 );
@@ -268,7 +285,8 @@ class VerticaBulkLoaderIT {
       if ( expectedSqlError != null ) {
         // A generic Pan failure or producer-side IOException alone does not prove SQL propagation.
         assertThat( output ).contains( "SQL Error during statement execution." );
-        assertThat( output ).containsPattern( "(?im)^.*SP-7583 bulk load.*SQL Error during statement execution\\." );
+        String stepName = "long-types.ktr".equals( resource ) ? "Load long types" : "SP-7583 bulk load";
+        assertThat( output ).containsPattern( "(?im)^.*" + stepName + ".*SQL Error during statement execution\\." );
         assertThat( output.toLowerCase( Locale.ROOT ) ).containsPattern( expectedSqlError );
       }
       assertNoLoaderSessions();
@@ -305,14 +323,46 @@ class VerticaBulkLoaderIT {
     return result.output().strip();
   }
 
+  /** Builds the Docker launcher command with optional PDI JVM settings. */
+  static List<String> pdiExecCommand( String pdiContainer, String javaOptions ) {
+    List<String> command = new ArrayList<>( List.of( "exec", "--env", "TZ=UTC" ) );
+    if ( !javaOptions.isBlank() ) {
+      command.addAll( List.of( "--env", "PENTAHO_DI_JAVA_OPTIONS=" + javaOptions ) );
+    }
+    command.addAll( List.of( "--workdir", PDI_ROOT, pdiContainer, "bash", "-c", WATCHDOG, "--", "bash" ) );
+    return command;
+  }
+
+  /** Launches Pan or Kitchen and captures diagnostics if execution is slow. */
+  private DockerUtils.ExecResult runPdiLauncher( Path invocation, String resource, String fifo, String fixture,
+                                                int rows, String payload, boolean kitchen ) throws Exception {
+    List<String> command = pdiExecCommand( pdiContainer, System.getProperty( "vertica.it.pdi-java-options", "" ) );
+    if ( "slow-input.ktr".equals( resource ) ) {
+      String script = "fifo=$1; launcher=$2; fixture=$3; rows=$4; payload=$5; "
+        + "mkfifo \"$fifo\" || exit 2; "
+        + "(for ((row=0; row<rows; row++)); do printf '%s,%s\\n' 7 \"$payload\"; "
+        + "sleep 0.075; done > \"$fifo\") & writer=$!; "
+        + "trap 'kill \"$writer\" 2>/dev/null || true; rm -f -- \"$fifo\"' EXIT; "
+        + "bash \"$launcher\" \"-file=$fixture\" -level=Detailed; result=$?; "
+        + "if [ \"$result\" -ne 0 ]; then exit \"$result\"; fi; wait \"$writer\" || exit 2";
+      command.addAll( List.of( "-c", script, "--", fifo, PDI_ROOT + "/pan.sh", fixture,
+        Integer.toString( rows ), payload ) );
+    } else {
+      command.addAll( List.of( PDI_ROOT + ( kitchen ? "/kitchen.sh" : "/pan.sh" ), "-file=" + fixture,
+        "-level=Detailed" ) );
+    }
+    return DockerUtils.run( invocation, kitchen ? "kitchen" : "pan", HOST_TIMEOUT,
+      SLOW_LAUNCHER_DIAGNOSTIC_DELAY, () -> collectLiveCopyState( invocation ), command.toArray( new String[ 0 ] ) );
+  }
+
   /** Launches the abort transformation with a named pipe for its server-confirmed trigger. */
   private DockerUtils.ExecResult runAbortLauncher( Path invocation, String fifo, String fixture ) throws Exception {
     requireSuccess( DockerUtils.exec( invocation, "abort-fifo", SQL_TIMEOUT, pdiContainer, "mkfifo", fifo ) );
     try {
+      List<String> command = pdiExecCommand( pdiContainer, System.getProperty( "vertica.it.pdi-java-options", "" ) );
+      command.addAll( List.of( PDI_ROOT + "/pan.sh", "-file=" + fixture, "-level=Detailed" ) );
       return DockerUtils.run( invocation, "pan", HOST_TIMEOUT, Duration.ofSeconds( 1 ),
-        () -> releaseAbortWhenCopyActive( invocation, fifo ),
-        "exec", "--env", "TZ=UTC", "--workdir", PDI_ROOT, pdiContainer,
-        "bash", "-c", WATCHDOG, "--", "bash", PDI_ROOT + "/pan.sh", "-file=" + fixture, "-level=Detailed" );
+        () -> releaseAbortWhenCopyActive( invocation, fifo ), command.toArray( new String[ 0 ] ) );
     } finally {
       DockerUtils.exec( invocation, "abort-fifo-cleanup", SQL_TIMEOUT, pdiContainer, "rm", "-f", fifo );
     }
