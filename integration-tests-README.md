@@ -120,7 +120,9 @@ same-repository PRs to `11.0`, and supports manual dispatch
 and reusable workflow calls. Fork PRs do not run the credentialed job. Configure
 independent required reviewers for the `integration-tests` environment; review
 the checkout and workflow before granting credentials. Never use
-`pull_request_target` for untrusted code.
+`pull_request_target` for untrusted code. The local candidate build uses the
+shared `actions-common` build action, including its unit-test reporter. Callers
+of this reusable workflow must grant `contents: read` and `checks: write`.
 
 | Input | Default and behavior |
 | --- | --- |
@@ -136,8 +138,8 @@ The `k8s` runner needs `PDIA_AC_CONTAINER_IMAGE`, `ARTIFACTORY_HOST` and
 `PENTAHO_CICD_ONE_KEY` secrets, a Docker daemon, the declared Maven cache mount,
 and the `/it-conf` runner mount. The job image must supply a suitable JDK for the
 checkout (Java 17 for 11.0), Maven, Docker,
-Bash, `curl` and `jq`; it also needs registry, catalog, repository and licensing
-service access. `/it-conf` can provide an approved license configuration and an
+Bash, `curl` and `jq`, plus Python 3 for the local candidate build; it also needs
+registry, catalog, repository and licensing service access. `/it-conf` can provide an approved license configuration and an
 alternate JAR selected through `jdbc_file`. Without an external configuration,
 the run relies on the selected PDI image. The workflow preserves existing
 checkout files. Remote `k8s` validation results and limitations are in the
