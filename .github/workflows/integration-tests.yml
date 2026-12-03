@@ -181,6 +181,10 @@ jobs:
           username: ${{ secrets.PENTAHO_CICD_ONE_USER }}
           password: ${{ secrets.PENTAHO_CICD_ONE_KEY }}
 
+      - name: Trust checkout for unit-test reporting
+        if: env.VERTICA_IT_SOURCE == 'local'
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Build and install checkout plugin
         if: env.VERTICA_IT_SOURCE == 'local'
         uses: pentaho/actions-common/.github/actions/build-plugins@stable
