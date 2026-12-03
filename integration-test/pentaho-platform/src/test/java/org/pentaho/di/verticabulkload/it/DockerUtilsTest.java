@@ -10,6 +10,25 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DockerUtilsTest {
+  /** The default launcher must retain UTC without injecting a PDI JVM override. */
+  @Test
+  void launcherUsesDefaultPdiOptions() {
+    assertThat( VerticaBulkLoaderIT.pdiExecCommand( "pdi-test", "" ) )
+      .containsSequence( "exec", "--env", "TZ=UTC", "--workdir" )
+      .contains( "pdi-test" )
+      .doesNotContain( "PENTAHO_DI_JAVA_OPTIONS=" )
+      .endsWith( "--", "bash" );
+  }
+
+  /** An explicit heap override must be passed as one Docker environment argument. */
+  @Test
+  void launcherPassesPdiHeapOverride() {
+    assertThat( VerticaBulkLoaderIT.pdiExecCommand( "pdi-test", "-Xms256m -Xmx4g" ) )
+      .containsSequence( "--env", "PENTAHO_DI_JAVA_OPTIONS=-Xms256m -Xmx4g", "--workdir" )
+      .contains( "pdi-test" )
+      .endsWith( "--", "bash" );
+  }
+
   /** A finished command must not trigger the diagnostic intended for slow commands. */
   @Test
   void skipsDiagnosticForFinishedProcess() throws Exception {
