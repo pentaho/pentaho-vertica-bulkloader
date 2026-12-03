@@ -69,6 +69,7 @@ on:
 
 permissions:
   contents: read
+  checks: write
 
 concurrency:
   group: vertica-integration-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
@@ -135,7 +136,8 @@ jobs:
             test -f "$pom" || { echo "::error::Missing standalone Maven integration-test reactor: $pom"; exit 1; }
           done
           case "$VERTICA_IT_SOURCE" in
-            local|bundled) ;;
+            local) command -v python3 >/dev/null ;;
+            bundled) ;;
             *) echo '::error::source must be local or bundled'; exit 1 ;;
           esac
           [[ "$VERTICA_IT_RUN_ID" =~ ^[a-z0-9][a-z0-9-]*$ ]]
@@ -179,12 +181,17 @@ jobs:
           username: ${{ secrets.PENTAHO_CICD_ONE_USER }}
           password: ${{ secrets.PENTAHO_CICD_ONE_KEY }}
 
+      - name: Trust checkout for unit-test reporting
+        if: env.VERTICA_IT_SOURCE == 'local'
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Build and install checkout plugin
         if: env.VERTICA_IT_SOURCE == 'local'
-        run: |
-          set -euo pipefail
-          mvn --batch-mode --no-transfer-progress --settings "$MAVEN_SETTINGS_FILE" \
-            -Dmaven.repo.local=/m2_local_cache/ -Dmaven.test.failure.ignore=false clean install
+        uses: pentaho/actions-common/.github/actions/build-plugins@stable
+        with:
+          settings_file: ${{ env.MAVEN_SETTINGS_FILE }}
+          additional_mvn_directives: -Dmaven.repo.local=/m2_local_cache/
+          run_unit_tests: 'true'
 
       - name: Resolve and verify PDI build
         id: pdi-build
